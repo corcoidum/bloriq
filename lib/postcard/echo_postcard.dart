@@ -5,6 +5,8 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:share_plus/share_plus.dart';
 
+import '../constellation/path_constellation.dart';
+import '../constellation/path_sky.dart';
 import '../design/game_theme.dart';
 import '../design/star_art.dart';
 import '../game/block_art.dart';
@@ -22,6 +24,9 @@ class EchoPostcardData {
     required this.levelText,
     required this.movesText,
     required this.bestText,
+    this.path,
+    this.pathName,
+    this.caption,
     this.story,
     this.mirrorSteps = const [],
   }) : assert(levelId > 0),
@@ -36,6 +41,10 @@ class EchoPostcardData {
   final String levelText;
   final String movesText;
   final String bestText;
+
+  /// 이번 판을 푼 길. 카드의 주인공이다.
+  final PathConstellation? path;
+  final String? pathName, caption;
   final StoryCardContent? story;
   final List<MirrorPostcardStep> mirrorSteps;
 }
@@ -57,106 +66,147 @@ class StoryCardContent {
 
 /// 같은 카드 데이터로 같은 이미지를 만든다.
 class EchoPostcardPainter extends CustomPainter {
-  const EchoPostcardPainter(this.data, {this.colors = GameColors.light});
+  const EchoPostcardPainter(
+    this.data, {
+    this.colors = GameColors.light,
+    this.reveal = 1,
+  });
 
   final EchoPostcardData data;
   final GameColors colors;
 
+  /// 미리보기에서 별자리가 그려지는 정도. 공유 이미지는 늘 1이다.
+  final double reveal;
+
+  /// 별자리 카드는 피드에서 크게 보이는 4:5, 이야기 카드는 정사각형이다.
+  static Size sizeOf(EchoPostcardData data) =>
+      data.story == null ? const Size(1080, 1350) : const Size(1080, 1080);
+
   @override
   void paint(Canvas canvas, Size size) {
     canvas.save();
-    canvas.scale(size.width / 1080, size.height / 1080);
-    final bounds = const Rect.fromLTWH(0, 0, 1080, 1080);
-    canvas.drawRect(bounds, Paint()..color = colors.background);
+    final full = sizeOf(data);
+    canvas.scale(size.width / full.width, size.height / full.height);
+    canvas.clipRect(Offset.zero & full);
+    canvas.drawRect(Offset.zero & full, Paint()..color = colors.background);
     if (data.story case final story?) {
       _paintStory(canvas, story);
       canvas.restore();
       return;
     }
-    canvas.drawRRect(
-      RRect.fromRectAndRadius(
-        const Rect.fromLTWH(45, 45, 990, 990),
-        const Radius.circular(60),
-      ),
-      Paint()..color = colors.surface,
+    _paintSky(canvas);
+    canvas.restore();
+  }
+
+  /// 보드는 숨기고 지나온 길만 밤하늘에 남긴다. 풀이를 그대로 보여 주지 않는다.
+  void _paintSky(Canvas canvas) {
+    final sky = Offset.zero & sizeOf(data);
+    // 앱이 밝은 테마로 바뀌어도 밤하늘 카드는 늘 어두운 색을 쓴다.
+    const night = GameColors.dark;
+    PathSkyArt.backdrop(
+      canvas,
+      sky,
+      keepClear: const Rect.fromLTRB(70, 70, 620, 215),
     );
+    if (data.path case final path?) {
+      final placed = PathSkyArt.fit(
+        path,
+        Rect.fromLTRB(150, 290, 930, data.mirrorSteps.isEmpty ? 800 : 720),
+        maxUnit: 210,
+      );
+      PathSkyArt.path(
+        canvas,
+        path,
+        placed.at,
+        placed.unit,
+        night,
+        reveal: reveal,
+      );
+    }
+    if (data.mirrorSteps.isNotEmpty) _paintMirrorSteps(canvas);
+    canvas.drawOval(
+      Rect.fromCenter(
+        center: Offset(sky.center.dx, 1290),
+        width: 1900,
+        height: 640,
+      ),
+      Paint()..color = const Color(0xFF1B2750),
+    );
+    // 리크와 뒤에 남은 echo가 언덕에서 제 길을 올려다본다.
+    BlockArt.echo(canvas, const Offset(748, 922), 226, night);
+    BlockArt.block(canvas, const Offset(850, 918), 250, night);
+
     _text(
       canvas,
       'BLORIQ',
-      const Offset(105, 100),
-      54,
-      colors.text,
-      FontWeight.w900,
-      3,
+      const Offset(90, 84),
+      52,
+      night.reward,
+      FontWeight.w400,
+      4,
     );
     _text(
       canvas,
       data.levelText,
-      const Offset(107, 175),
-      34,
-      colors.secondaryText,
-      FontWeight.w600,
+      const Offset(90, 156),
+      33,
+      night.secondaryText,
+      FontWeight.w400,
       0,
     );
-
-    final art = const Rect.fromLTWH(105, 252, 870, 420);
-    canvas.save();
-    canvas.clipRRect(RRect.fromRectAndRadius(art, const Radius.circular(48)));
-    canvas.drawRect(art, Paint()..color = colors.tileBottom);
-    if (StarArt.forestImage case final image?) {
-      paintImage(canvas: canvas, rect: art, image: image, fit: BoxFit.cover);
+    if (data.pathName case final name?) {
+      _text(
+        canvas,
+        name,
+        const Offset(90, 1046),
+        72,
+        night.reward,
+        FontWeight.w400,
+        0,
+        maxWidth: 900,
+      );
     }
-    BlockArt.echo(canvas, const Offset(255, 470), 220, colors);
-    BlockArt.block(canvas, const Offset(520, 470), 330, colors);
-    BlockArt.exit(canvas, const Offset(790, 470), 230, colors);
-    if (data.mirrorSteps.isNotEmpty) _paintMirrorSteps(canvas);
-    canvas.restore();
-
     for (var i = 0; i < 3; i++) {
       _star(
         canvas,
-        Offset(133 + i * 65, 742),
-        26,
-        i < data.stars ? colors.reward : colors.outline.withValues(alpha: .3),
+        Offset(112 + i * 54, 1172),
+        23,
+        i < data.stars ? night.reward : night.outline.withValues(alpha: .45),
       );
     }
     _text(
       canvas,
-      data.movesText,
-      const Offset(105, 790),
-      38,
-      colors.text,
-      FontWeight.w800,
+      data.bestMoves < data.moves
+          ? '${data.movesText} · ${data.bestText}'
+          : data.movesText,
+      const Offset(276, 1150),
+      37,
+      night.text,
+      FontWeight.w400,
       0,
+      maxWidth: 714,
     );
-    _text(
-      canvas,
-      data.bestText,
-      const Offset(105, 844),
-      30,
-      colors.secondaryText,
-      FontWeight.w600,
-      0,
-    );
+    if (data.caption case final caption?) {
+      _text(
+        canvas,
+        caption,
+        const Offset(90, 1216),
+        33,
+        night.secondaryText,
+        FontWeight.w400,
+        0,
+        maxWidth: 900,
+      );
+    }
     _text(
       canvas,
       'Every Move Leaves an Echo.',
-      const Offset(105, 934),
-      29,
-      colors.primaryInk,
-      FontWeight.w700,
+      const Offset(90, 1278),
+      25,
+      night.echoInk,
+      FontWeight.w400,
       0,
     );
-    _text(
-      canvas,
-      'CORCOIDUM',
-      const Offset(755, 941),
-      21,
-      colors.secondaryText,
-      FontWeight.w800,
-      2,
-    );
-    canvas.restore();
   }
 
   void _paintMirrorSteps(Canvas canvas) {
@@ -164,7 +214,7 @@ class EchoPostcardPainter extends CustomPainter {
     final first = math.max(0, steps.length - 12);
     final width = (steps.length - first) * 57.0 + (first > 0 ? 88 : 24);
     final strip = Rect.fromCenter(
-      center: const Offset(540, 620),
+      center: const Offset(540, 800),
       width: width,
       height: 66,
     );
@@ -177,7 +227,7 @@ class EchoPostcardPainter extends CustomPainter {
       _text(
         canvas,
         '+$first',
-        Offset(strip.left + 14, 605),
+        Offset(strip.left + 14, 785),
         23,
         Colors.white,
         FontWeight.w700,
@@ -303,15 +353,17 @@ class EchoPostcardPainter extends CustomPainter {
     double fontSize,
     Color color,
     FontWeight weight,
-    double spacing,
-  ) {
-    final painter = TextPainter(
+    double spacing, {
+    double maxWidth = 870,
+  }) {
+    TextPainter layout(double size) => TextPainter(
       text: TextSpan(
         text: text,
         style: TextStyle(
           fontFamily: GameTypography.canvasFontFamily,
+          fontFamilyFallback: GameTypography.fallback,
           color: color,
-          fontSize: fontSize,
+          fontSize: size,
           fontWeight: weight,
           letterSpacing: spacing,
         ),
@@ -319,7 +371,15 @@ class EchoPostcardPainter extends CustomPainter {
       textDirection: TextDirection.ltr,
       maxLines: 1,
       ellipsis: '…',
-    )..layout(maxWidth: 870);
+    )..layout(maxWidth: maxWidth);
+    var size = fontSize;
+    var painter = layout(size);
+    // 긴 이름은 자르기 전에 먼저 줄인다.
+    while (painter.didExceedMaxLines && size > fontSize * .6) {
+      painter.dispose();
+      size -= 2;
+      painter = layout(size);
+    }
     painter.paint(canvas, offset);
     painter.dispose();
   }
@@ -342,10 +402,12 @@ class EchoPostcardPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant EchoPostcardPainter oldDelegate) =>
-      oldDelegate.data != data || oldDelegate.colors != colors;
+      oldDelegate.data != data ||
+      oldDelegate.colors != colors ||
+      oldDelegate.reveal != reveal;
 }
 
-/// 미리보기와 같은 painter를 사용해 정확히 1080×1080 PNG를 만든다.
+/// 미리보기와 같은 painter로 [EchoPostcardPainter.sizeOf] 크기의 PNG를 만든다.
 Future<Uint8List> renderEchoPostcardPng(
   EchoPostcardData data, {
   GameColors colors = GameColors.light,
@@ -357,13 +419,14 @@ Future<Uint8List> renderEchoPostcardPng(
   }
   final recorder = ui.PictureRecorder();
   final canvas = Canvas(recorder);
-  EchoPostcardPainter(
-    data,
-    colors: colors,
-  ).paint(canvas, const Size(1080, 1080));
+  final size = EchoPostcardPainter.sizeOf(data);
+  EchoPostcardPainter(data, colors: colors).paint(canvas, size);
   final picture = recorder.endRecording();
   try {
-    final image = await picture.toImage(1080, 1080);
+    final image = await picture.toImage(
+      size.width.toInt(),
+      size.height.toInt(),
+    );
     try {
       final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
       if (bytes == null) throw StateError('Could not encode postcard');
@@ -381,7 +444,7 @@ Future<void> shareEchoPostcard(Uint8List png, {Rect? origin}) async {
   await SharePlus.instance.share(
     ShareParams(
       files: [XFile.fromData(png, mimeType: 'image/png')],
-      fileNameOverrides: ['bloriq-echo-postcard.png'],
+      fileNameOverrides: ['bloriq-my-constellation.png'],
       sharePositionOrigin: origin,
     ),
   );
@@ -397,7 +460,11 @@ class EchoPostcardDialog extends StatefulWidget {
     required this.errorLabel,
     this.share = shareEchoPostcard,
     this.onShareTap,
+    this.animate = false,
   });
+
+  /// 열릴 때 별자리를 걸은 순서대로 다시 그린다.
+  final bool animate;
 
   final EchoPostcardData data;
   final VoidCallback? onShareTap;
@@ -450,14 +517,25 @@ class _EchoPostcardDialogState extends State<EchoPostcardDialog> {
           Semantics(
             image: true,
             label: widget.data.story == null
-                ? '${widget.data.levelText}, ${widget.data.movesText}, ${widget.data.bestText}, ${widget.data.stars}/3'
+                ? '${widget.data.pathName == null ? '' : '${widget.data.pathName}, '}'
+                      '${widget.data.levelText}, ${widget.data.movesText}, ${widget.data.bestText}, ${widget.data.stars}/3'
                 : '${widget.data.story!.title}, ${widget.data.story!.detail}, ${widget.data.story!.quote}',
             child: AspectRatio(
-              aspectRatio: 1,
-              child: CustomPaint(
-                painter: EchoPostcardPainter(
-                  widget.data,
-                  colors: GameTheme.colorsOf(context),
+              aspectRatio: EchoPostcardPainter.sizeOf(widget.data).aspectRatio,
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(16),
+                child: TweenAnimationBuilder<double>(
+                  tween: Tween(begin: widget.animate ? 0 : 1, end: 1),
+                  duration: widget.animate
+                      ? GameEffects.pathDrawDuration
+                      : Duration.zero,
+                  builder: (context, reveal, _) => CustomPaint(
+                    painter: EchoPostcardPainter(
+                      widget.data,
+                      colors: GameTheme.colorsOf(context),
+                      reveal: reveal,
+                    ),
+                  ),
                 ),
               ),
             ),

@@ -159,6 +159,13 @@ abstract final class GameEffects {
 
   /// 별자리 완성은 수호 정령 발견과 같은 길이를 쓴다. 새 별은 기본 축하 안에 켜진다.
   static const constellationCompleteDuration = Duration(milliseconds: 2200);
+
+  /// 결과 팝업보다 먼저 보드가 밤하늘로 바뀌며 지나온 길이 켜지는 시간.
+  static const pathSkyLead = Duration(milliseconds: 750);
+  static const pathSkyStart = Duration(milliseconds: 380);
+
+  /// 공유 카드에서 별자리를 다시 그리는 시간.
+  static const pathDrawDuration = Duration(milliseconds: 2400);
   static const panelDuration = Duration(milliseconds: 200);
   static const particleCount = 16;
 }

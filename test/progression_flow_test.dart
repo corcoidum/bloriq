@@ -5,6 +5,7 @@ import 'package:bloriq/audio/game_audio.dart';
 import 'package:bloriq/domain/puzzle.dart';
 import 'package:bloriq/game/bloriq_game.dart';
 import 'package:bloriq/main.dart';
+import 'package:bloriq/postcard/echo_postcard.dart';
 import 'package:bloriq/progression/progression_repository.dart';
 import 'package:flame/game.dart';
 import 'package:flutter/material.dart';
@@ -139,6 +140,20 @@ void main() {
     expect((await ProgressionRepository.load()).stardust, 40);
     await _solve(tester);
     expect(find.text('★★☆'), findsOneWidget);
+    // 공유 카드도 결과와 같은 별을 보여 준다.
+    // "별 2개까지" 스낵바가 버튼을 가리지 않게 사라질 때까지 기다린다.
+    for (var i = 0; i < 12; i++) {
+      await tester.pump(const Duration(milliseconds: 500));
+    }
+    await tapVisible(tester, find.byKey(const ValueKey('result-postcard')));
+    expect(
+      tester
+          .widget<EchoPostcardDialog>(find.byType(EchoPostcardDialog))
+          .data
+          .stars,
+      2,
+    );
+    await tapVisible(tester, find.text('Close'));
     final saved = await ProgressionRepository.load();
     expect(saved.bareHanded, isEmpty);
   });

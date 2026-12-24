@@ -197,7 +197,6 @@ void main() {
       );
       await tester.pump(const Duration(milliseconds: 250));
       expect(game.controller.state.isComplete, isTrue);
-      await tapVisible(tester, find.byKey(const ValueKey('result-more')));
       await tapVisible(tester, find.byKey(const ValueKey('result-postcard')));
       final postcard = tester.widget<EchoPostcardDialog>(
         find.byType(EchoPostcardDialog),

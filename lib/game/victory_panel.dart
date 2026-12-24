@@ -17,6 +17,7 @@ class VictoryPanel extends StatelessWidget {
     required this.onSkip,
     required this.result,
     required this.actions,
+    this.sky,
     this.constellation,
     this.reward,
     this.heading,
@@ -32,6 +33,9 @@ class VictoryPanel extends StatelessWidget {
 
   /// 카드 아래에 늘 보이는 버튼 묶음. 발견 이야기 중에도 바로 넘어갈 수 있다.
   final Widget actions;
+
+  /// 이번 판을 푼 길로 만든 별자리. 카드 맨 위에 먼저 보인다.
+  final Widget? sky;
 
   /// 새로 켜진 별자리. 같은 결과 패널 안에 표시한다.
   final Widget? constellation;
@@ -96,6 +100,10 @@ class VictoryPanel extends StatelessWidget {
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
+        if (sky case final sky?) ...[
+          sky,
+          const SizedBox(height: GameSpacing.small),
+        ],
         Semantics(
           liveRegion: true,
           child: Text(

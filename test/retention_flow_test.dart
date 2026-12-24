@@ -1,6 +1,7 @@
 import 'support/start_game.dart';
 import 'support/legacy_levels.dart';
 
+import 'package:bloriq/design/game_theme.dart';
 import 'package:bloriq/game/bloriq_game.dart';
 import 'package:bloriq/main.dart';
 import 'package:bloriq/postcard/echo_postcard.dart';
@@ -43,7 +44,11 @@ void main() {
           .controller
           .state
           .isComplete) {
-        await tester.pump(const Duration(milliseconds: 1600));
+        await tester.pump(
+          GameEffects.celebrationDuration +
+              GameEffects.pathSkyLead +
+              const Duration(milliseconds: 250),
+        );
         await tester.pump();
       }
     }
@@ -97,12 +102,9 @@ void main() {
     expect(find.text('Moves: 2'), findsOneWidget);
     expect((await ProgressRepository.load()).forLevel(1)!.completionCount, 1);
 
-    // 포스트카드는 결과 팝업의 더 보기 메뉴 안에 있다.
-    await tester.tap(find.byKey(const ValueKey('result-more')));
+    // 공유 카드는 결과 팝업의 버튼에서 바로 열린다.
+    await tester.tap(find.byKey(const ValueKey('result-postcard')));
     await tester.pump();
-    await tester.pump(const Duration(milliseconds: 400));
-    await tester.pump(const Duration(milliseconds: 400));
-    await tapVisible('Echo Postcard');
     await tester.pump(const Duration(milliseconds: 300));
     final dialog = tester.widget<EchoPostcardDialog>(
       find.byType(EchoPostcardDialog),

@@ -29,7 +29,7 @@ void main() {
     expect(bytes.sublist(0, 8), [137, 80, 78, 71, 13, 10, 26, 10]);
     final header = ByteData.sublistView(bytes);
     expect(header.getUint32(16), 1080);
-    expect(header.getUint32(20), 1080);
+    expect(header.getUint32(20), 1350);
     expect(images[1], orderedEquals(bytes));
   });
 

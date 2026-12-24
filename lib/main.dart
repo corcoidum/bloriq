@@ -21,6 +21,8 @@ import 'game/hint_search.dart';
 import 'game/stage_challenge_card.dart';
 import 'game/victory_panel.dart';
 import 'l10n/app_localizations.dart';
+import 'constellation/path_constellation.dart';
+import 'constellation/path_sky.dart';
 import 'postcard/echo_postcard.dart';
 import 'progress/progress_repository.dart';
 import 'progress/stage_challenges.dart';
@@ -292,6 +294,16 @@ class _GameScreenState extends State<GameScreen>
     value: 1,
   )..addListener(_updateVictory);
 
+  /// 이번 판을 푼 길. 시련에는 공유 카드가 없어 만들지 않는다.
+  PathConstellation? _path;
+
+  /// 결과 팝업을 늦추는 비율. 그동안 보드에서 지나온 길이 별로 켜진다.
+  double _victoryLead = 0;
+
+  double get _panelProgress => _victoryLead == 0
+      ? _victory.value
+      : ((_victory.value - _victoryLead) / (1 - _victoryLead)).clamp(0.0, 1.0);
+
   bool get _celebrating =>
       _controller?.state.isComplete == true && _victory.value < 1;
 
@@ -449,7 +461,11 @@ class _GameScreenState extends State<GameScreen>
   }
 
   void _updateVictory() {
-    _game?.setCelebrationProgress(_victory.value, isNewBest: _isNewBest);
+    // 리크가 별문에 드는 연출은 기다림 없이 바로 시작한다.
+    _game?.setCelebrationProgress(
+      math.min(1, _victory.value / (1 - _victoryLead)),
+      isNewBest: _isNewBest,
+    );
     if (_victory.value >= 1 && mounted) {
       _victoryFallback?.cancel();
       setState(() {});
@@ -491,9 +507,20 @@ class _GameScreenState extends State<GameScreen>
         lightsStar && chapter.litCount == chapter.levels.length - 1;
     // 저장과 별 평가는 애니메이션 타이머/Canvas 성공 여부에 의존하지 않는다.
     unawaited(_recordCompletion(controller));
-    _victory.duration = completesChapter
+    final path = _trial == null
+        ? PathConstellation.of(
+            controller.moveHistory,
+            minimumMoves: state.level.minimumMoves,
+          )
+        : null;
+    _path = path;
+    final celebration = completesChapter
         ? GameEffects.constellationCompleteDuration
         : GameEffects.celebrationDuration;
+    final lead = path == null ? Duration.zero : GameEffects.pathSkyLead;
+    final total = celebration + lead;
+    _victory.duration = total;
+    _victoryLead = lead.inMicroseconds / total.inMicroseconds;
     _victoryFallback?.cancel();
     if (_reduceMotion) {
       _victory.value = 1;
@@ -1052,7 +1079,7 @@ class _GameScreenState extends State<GameScreen>
     return VictoryConstellation(
       chapter: chapter,
       levelId: levelId,
-      progress: _victory.value,
+      progress: _panelProgress,
       reduceMotion: _reduceMotion,
       guardianAsset: guardianAssetFor(widget.session, chapter),
       event: _constellationPending ? null : event,
@@ -1079,6 +1106,7 @@ class _GameScreenState extends State<GameScreen>
     widget.session.analytics.record('postcard_open', _eventContext);
     final state = controller.state;
     final best = _bestMoves ?? state.moves;
+    final path = _path;
     final mirrorSteps = <MirrorPostcardStep>[];
     for (final move in controller.moveHistory) {
       final shift = MirrorPair.recordedShift(move, includeTeleportReturn: true);
@@ -1098,17 +1126,26 @@ class _GameScreenState extends State<GameScreen>
           levelId: state.level.id,
           moves: state.moves,
           bestMoves: best,
-          stars: starRating(
-            moves: state.moves,
-            minimumMoves: state.level.minimumMoves,
-          ),
+          stars: _clearStars(state),
           levelText: widget.play.mode == PlayMode.daily
               ? '${t.dailyEcho} ${widget.play.dailyDate}'
-              : _stageLabel(t, state.level),
+              : [
+                  // 카드만 받은 사람도 어디쯤인지 알 수 있게 세계 이름을 붙인다.
+                  if (widget.play.mode == PlayMode.campaign)
+                    ?widget.session.saga
+                        ?.world(widget.play.world)
+                        .title
+                        .inLocale(t.localeName),
+                  _stageLabel(t, state.level),
+                ].join(' · '),
           movesText: t.moves(state.moves),
           bestText: t.bestMoves(best),
           mirrorSteps: mirrorSteps,
+          path: path,
+          pathName: path?.name.resolve(t.localeName),
+          caption: PathConstellationText.story.resolve(t.localeName),
         ),
+        animate: !_reduceMotion,
         onShareTap: () => widget.session.analytics.record(
           'postcard_share_tap',
           _eventContext,
@@ -1500,25 +1537,29 @@ class _GameScreenState extends State<GameScreen>
     }
   }
 
+  /// 이번 클리어의 별. 도움을 받았으면 상한이 있고, 결과와 공유 카드가 같이 쓴다.
+  int _clearStars(PuzzleState state) => math.min(
+    starRating(moves: state.moves, minimumMoves: state.level.minimumMoves),
+    _clearCap ?? _starCap,
+  );
+
   Widget _buildVictory(AppLocalizations t, PuzzleController controller) {
     if (_trial case final stage?) {
       return _buildTrialVictory(t, controller, stage);
     }
     final state = controller.state;
     final colors = GameTheme.colorsOf(context);
-    final stars = math.min(
-      starRating(moves: state.moves, minimumMoves: state.level.minimumMoves),
-      _clearCap ?? _starCap,
-    );
+    final stars = _clearStars(state);
     return AnimatedBuilder(
       key: const ValueKey('complete'),
       animation: _victory,
       builder: (context, _) => VictoryPanel(
-        progress: _victory.value,
+        progress: _panelProgress,
         stars: stars,
         isNewBest: _isNewBest,
         reduceMotion: _reduceMotion,
         onSkip: _skipCelebration,
+        sky: _pathCard(t, controller),
         constellation: _constellationView(controller),
         reward: _rewardView(t),
         result: DefaultTextStyle.merge(
@@ -1636,6 +1677,24 @@ class _GameScreenState extends State<GameScreen>
           ],
         ),
       ),
+    );
+  }
+
+  /// 결과 팝업 맨 위의 내 길 별자리. 낮은 화면이나 별꽃 카드가 함께 뜨는
+  /// 확장 세계에서는 하늘을 줄인다. 낮은 화면에 큰 글자를 쓰면 버튼이 더 작아지지
+  /// 않게 빼고, 공유 버튼으로만 연다.
+  Widget? _pathCard(AppLocalizations t, PuzzleController controller) {
+    final path = _path;
+    if (path == null || path.isEmpty) return null;
+    final low = MediaQuery.sizeOf(context).height < 700;
+    if (low && MediaQuery.textScalerOf(context).scale(10) > 13) return null;
+    return PathSkyCard(
+      key: const ValueKey('result-path'),
+      path: path,
+      height: low || _expansion ? 84 : 136,
+      onTap: _replaying || _celebrating
+          ? null
+          : () => _showPostcard(t, controller),
     );
   }
 
@@ -1865,33 +1924,15 @@ class _GameScreenState extends State<GameScreen>
               ),
             ),
             const SizedBox(width: 6),
-            // 포스트카드·정령 도감·발견 카드는 더 보기 메뉴로 접어 둔다.
-            PopupMenuButton<VoidCallback>(
-              key: const ValueKey('result-more'),
-              tooltip: t.moreActions,
-              enabled: !_replaying,
-              onSelected: (action) => action(),
-              itemBuilder: (_) => [
-                PopupMenuItem(
-                  key: const ValueKey('result-postcard'),
-                  value: () => _showPostcard(t, controller),
-                  child: ListTile(
-                    leading: const Icon(Icons.image_outlined),
-                    title: Text(t.postcard),
-                  ),
-                ),
-              ],
-              child: Container(
-                width: 46,
-                height: 46,
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(23),
-                  border: Border.all(
-                    color: GameTheme.colorsOf(context).outline,
-                  ),
-                ),
-                child: const Icon(Icons.more_horiz_rounded),
-              ),
+            // 메뉴에 접지 않고 바로 누르게 둔다.
+            IconButton.outlined(
+              key: const ValueKey('result-postcard'),
+              tooltip: t.postcard,
+              constraints: const BoxConstraints.tightFor(width: 46, height: 46),
+              onPressed: _replaying || _celebrating
+                  ? null
+                  : () => _showPostcard(t, controller),
+              icon: const Icon(Icons.ios_share_rounded, size: 21),
             ),
           ],
         ),
@@ -2535,14 +2576,17 @@ class _GameScreenState extends State<GameScreen>
       builder: (context, child) {
         final dim = _reduceMotion
             ? 1.0
-            : ((_victory.value - .2) / .2).clamp(0.0, 1.0);
+            : ((_panelProgress - .2) / .2).clamp(0.0, 1.0);
         return Stack(
           fit: StackFit.expand,
           children: [
             // 팝업이 떠 있는 동안 보드를 누르지 못하게 막는다.
+            // 연출 중에는 아무 데나 누르면 바로 결과로 넘어간다.
             GestureDetector(
               behavior: HitTestBehavior.opaque,
-              onTap: () {},
+              onTap: () {
+                if (_celebrating) _skipCelebration();
+              },
               onPanStart: (_) {},
               child: ClipRect(
                 child: BackdropFilter(
@@ -2960,6 +3004,27 @@ class _GameScreenState extends State<GameScreen>
     );
   }
 
+  /// 별문에 닿으면 보드가 밤하늘이 되고 지나온 칸이 제자리에서 별로 켜진다.
+  Widget _boardSky(PathConstellation path, double cell) => IgnorePointer(
+    child: AnimatedBuilder(
+      animation: _victory,
+      builder: (context, _) {
+        final total = _victory.duration!.inMilliseconds;
+        final start = GameEffects.pathSkyStart.inMilliseconds;
+        final span = GameEffects.pathSkyLead.inMilliseconds;
+        return CustomPaint(
+          key: const ValueKey('board-path-sky'),
+          painter: BoardPathPainter(
+            path: path,
+            cell: cell,
+            colors: GameTheme.colorsOf(context),
+            progress: ((_victory.value * total - start) / span).clamp(0.0, 1.0),
+          ),
+        );
+      },
+    ),
+  );
+
   Widget _scrollable(bool scroll, Widget child) =>
       scroll ? SingleChildScrollView(child: child) : child;
 
@@ -3035,7 +3100,17 @@ class _GameScreenState extends State<GameScreen>
                     child: Listener(
                       onPointerDown: (_) => _audio?.onUserInteraction(),
                       onPointerCancel: (_) => _cancelDrag(),
-                      child: GameWidget(game: _game!),
+                      child: Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          GameWidget(game: _game!),
+                          if (_path case final path?
+                              when controller.state.isComplete &&
+                                  !_replaying &&
+                                  !_reduceMotion)
+                            _boardSky(path, geometry.cellSize),
+                        ],
+                      ),
                     ),
                   ),
                 ),
