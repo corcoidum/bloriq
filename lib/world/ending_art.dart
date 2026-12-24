@@ -1,17 +1,19 @@
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 
 import '../app/game_session.dart';
 import '../constellation/constellation_catalog.dart';
 import '../constellation/constellation_painter.dart';
+import '../constellation/path_constellation.dart';
 import '../design/game_theme.dart';
 import '../design/star_art.dart';
 import '../story/story_catalog.dart';
 import 'saga.dart';
 
 const endingNight = Color(0xFF0A1026);
-const _starlight = Color(0xFFFFE6AD);
+const endingStarlight = Color(0xFFFFE6AD);
 
 class EndingSky extends CustomPainter {
   const EndingSky();
@@ -91,22 +93,22 @@ class EndingLightroad extends CustomPainter {
     canvas.drawPath(
       light.extractPath(0, litDistance),
       paint
-        ..color = _starlight.withValues(alpha: .68)
+        ..color = endingStarlight.withValues(alpha: .68)
         ..strokeWidth = 2.2,
     );
     _star(
       canvas,
       points.last,
       13,
-      _starlight.withValues(alpha: .25),
+      endingStarlight.withValues(alpha: .25),
       outline: true,
     );
-    _star(canvas, points.first, 7, _starlight);
+    _star(canvas, points.first, 7, endingStarlight);
 
     for (final (index, world) in lighthouses.indexed) {
       final position = points[index + 1];
       final strength = ((progress - .08 - index * .165) / .14).clamp(0.0, 1.0);
-      final color = world.theme?.palette?.accent ?? _starlight;
+      final color = world.theme?.palette?.accent ?? endingStarlight;
       _lighthouse(canvas, position, color, strength);
     }
   }
@@ -210,7 +212,8 @@ class EndingAscent extends CustomPainter {
         canvas.drawLine(
           points[i - 1],
           point,
-          paint..color = _starlight.withValues(alpha: i <= index ? .62 : .23),
+          paint
+            ..color = endingStarlight.withValues(alpha: i <= index ? .62 : .23),
         );
       }
       final cell = RRect.fromRectAndRadius(
@@ -230,13 +233,13 @@ class EndingAscent extends CustomPainter {
         paint
           ..style = PaintingStyle.stroke
           ..strokeWidth = 1
-          ..color = _starlight.withValues(alpha: i <= index ? .53 : .23),
+          ..color = endingStarlight.withValues(alpha: i <= index ? .53 : .23),
       );
       paint.style = PaintingStyle.fill;
     }
     final star = points.last;
-    _halo(canvas, star, tile * 2.1, _starlight, .26);
-    _star(canvas, star, tile * .75, _starlight, outline: true);
+    _halo(canvas, star, tile * 2.1, endingStarlight, .26);
+    _star(canvas, star, tile * .75, endingStarlight, outline: true);
     if (index > 0) {
       // 현재 이동의 출발 칸에만 잔상이 있다. 다음 이동이 끝나면 교체된다.
       _riq(
@@ -259,7 +262,7 @@ class EndingAscent extends CustomPainter {
     double opacity = 1,
     bool echo = false,
   }) {
-    final color = echo ? const Color(0xFFC2AAFF) : _starlight;
+    final color = echo ? const Color(0xFFC2AAFF) : endingStarlight;
     final center = position - Offset(0, tile * .23);
     final image = StarArt.riqImage;
     if (image == null) {
@@ -290,8 +293,8 @@ class EndingStar extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     final point = Offset(size.width / 2, size.height * .47);
     final radius = size.shortestSide * (.12 + .12 * ignition);
-    final ring = brightSky ? const Color(0xFF895B2E) : _starlight;
-    _halo(canvas, point, radius * 3.4, _starlight, .44 * ignition);
+    final ring = brightSky ? const Color(0xFF895B2E) : endingStarlight;
+    _halo(canvas, point, radius * 3.4, endingStarlight, .44 * ignition);
     final paint = Paint()..style = PaintingStyle.stroke;
     for (final scale in [1.04, 1.42, 1.84]) {
       canvas.drawCircle(
@@ -304,7 +307,7 @@ class EndingStar extends CustomPainter {
       canvas,
       point,
       radius,
-      _starlight.withValues(alpha: .20 + ignition * .8),
+      endingStarlight.withValues(alpha: .20 + ignition * .8),
     );
     _star(
       canvas,
@@ -320,6 +323,199 @@ class EndingStar extends CustomPainter {
   @override
   bool shouldRepaint(EndingStar oldDelegate) =>
       oldDelegate.ignition != ignition || oldDelegate.brightSky != brightSky;
+}
+
+/// 엔딩 하늘에 놓을 한 판. [path]가 없으면 길을 남기기 전에 깬 판이다.
+class EndingPath {
+  EndingPath({required PathConstellation? path, required this.color})
+    : _shape = path == null || path.isEmpty ? null : _EndingPathShape(path);
+
+  final Color color;
+  final _EndingPathShape? _shape;
+
+  bool get isConstellation => _shape != null;
+}
+
+/// 긴 변이 1인 상자에 맞춘 별자리. 프레임마다 다시 계산하지 않는다.
+class _EndingPathShape {
+  _EndingPathShape(PathConstellation path) {
+    final bounds = path.bounds;
+    final unit = 1 / math.max(1.5, bounds.longestSide);
+    final at = [
+      for (final star in path.stars) (star.at - bounds.center) * unit,
+    ];
+    for (final link in path.links) {
+      (link.hero ? hero : rune)
+        ..add(at[link.from])
+        ..add(at[link.to]);
+    }
+    for (final (i, star) in path.stars.indexed) {
+      if (star.hero) stars.add(at[i]);
+    }
+    goal = path.goalStar == null ? null : at[path.goalStar!];
+  }
+
+  /// 두 점씩 선 하나.
+  final hero = <Offset>[], rune = <Offset>[], stars = <Offset>[];
+  late final Offset? goal;
+}
+
+/// 다시 켜진 첫 별 둘레로 지금까지 걸은 길이 별자리가 되어 모인다.
+/// 세계 1의 길이 가장 바깥에서 먼저 오고, 종장의 길이 첫 별 곁에 닿는다.
+class EndingPathSky extends CustomPainter {
+  const EndingPathSky({required this.paths, required this.progress});
+
+  final List<EndingPath> paths;
+  final double progress;
+
+  static const _goldenAngle = 2.399963229728653;
+
+  /// 별자리가 모두 자리에 닿는 때. 남은 시간은 가만히 바라본다.
+  static const _arrived = .74;
+  static const _flight = .16;
+
+  /// 첫 별이 차지할 안쪽 자리(판 개수에 대한 비율).
+  static const _hollow = .075;
+
+  static Offset _center(Size size) => Offset(size.width / 2, size.height * .47);
+
+  /// 판마다 정해진 자리와 별자리 하나의 크기. 해바라기 씨처럼 고르게 퍼진다.
+  static ({List<Offset> at, double extent}) layout(int count, Size size) {
+    final center = _center(size);
+    final hollow = math.max(1, count) * _hollow;
+    final total = count + hollow;
+    // 가장 바깥 별자리도 화면 안에 온전히 들어오게 반 칸을 남긴다.
+    var a = size.width / 2, b = math.min(center.dy, size.height - center.dy);
+    var extent = 0.0;
+    for (var i = 0; i < 3; i++) {
+      extent = math.min(34, math.sqrt(math.pi * a * b / total) * .68);
+      a = size.width / 2 - extent / 2;
+      b = math.min(center.dy, size.height - center.dy) - extent / 2;
+    }
+    return (
+      at: [
+        for (var i = 0; i < count; i++)
+          () {
+            final rank = count - 1 - i;
+            final distance = math.sqrt((rank + .5 + hollow) / total);
+            final angle = rank * _goldenAngle - math.pi / 2;
+            return center +
+                Offset(math.cos(angle) * a, math.sin(angle) * b) * distance;
+          }(),
+      ],
+      extent: extent,
+    );
+  }
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final center = _center(size);
+    // 앞 장면의 큰 첫 별이 작아지며 길이 모일 자리를 내준다.
+    final settle = Curves.easeInOut.transform((progress / .14).clamp(0.0, 1.0));
+    final arrival = ((progress - _arrived) / .12).clamp(0.0, 1.0);
+    final flare = math.sin(arrival * math.pi);
+    final radius = size.shortestSide * (.24 - .15 * settle) * (1 + .22 * flare);
+    // 넓은 빛은 옅은 푸른빛으로, 별 가까이만 따뜻하게 밝혀 하늘이 탁해지지 않게 한다.
+    _halo(
+      canvas,
+      center,
+      size.longestSide * .52,
+      const Color(0xFF4E6BC4),
+      .30 + .16 * flare,
+    );
+    _halo(
+      canvas,
+      center,
+      radius * (2.1 + .8 * flare),
+      const Color(0xFFFFC766),
+      .42 + .2 * flare,
+    );
+
+    final placed = layout(paths.length, size);
+    final step = (_arrived - _flight - .10) / math.max(1, paths.length - 1);
+    for (final (i, path) in paths.indexed) {
+      final time = ((progress - .10 - i * step) / _flight).clamp(0.0, 1.0);
+      if (time <= 0) continue;
+      final ease = Curves.easeOutCubic.transform(time);
+      // 바깥에서 소용돌이를 그리며 제자리로 온다.
+      final home = placed.at[i] - center;
+      final turn = (1 - ease) * .9;
+      final spread = 1 + (1 - ease) * .55;
+      final at =
+          center +
+          Offset(
+                home.dx * math.cos(turn) - home.dy * math.sin(turn),
+                home.dx * math.sin(turn) + home.dy * math.cos(turn),
+              ) *
+              spread;
+      _constellation(canvas, path, at, placed.extent, time);
+    }
+
+    _star(canvas, center, radius, endingStarlight);
+    _star(canvas, center, radius * .69, Colors.white);
+  }
+
+  void _constellation(
+    Canvas canvas,
+    EndingPath path,
+    Offset at,
+    double extent,
+    double opacity,
+  ) {
+    final paint = Paint()
+      ..isAntiAlias = true
+      ..strokeCap = StrokeCap.round;
+    final shape = path._shape;
+    if (shape == null) {
+      canvas.drawCircle(
+        at,
+        1.3,
+        paint..color = path.color.withValues(alpha: .34 * opacity),
+      );
+      return;
+    }
+    List<Offset> place(List<Offset> points) => [
+      for (final point in points) at + point * extent,
+    ];
+    canvas
+      ..drawPoints(
+        ui.PointMode.lines,
+        place(shape.rune),
+        paint
+          ..strokeWidth = .6
+          ..color = path.color.withValues(alpha: .26 * opacity),
+      )
+      ..drawPoints(
+        ui.PointMode.lines,
+        place(shape.hero),
+        paint
+          ..strokeWidth = .9
+          ..color = path.color.withValues(alpha: .62 * opacity),
+      )
+      ..drawPoints(
+        ui.PointMode.points,
+        place(shape.stars),
+        paint
+          ..strokeWidth = 1.7
+          ..color = Color.lerp(
+            path.color,
+            Colors.white,
+            .4,
+          )!.withValues(alpha: opacity),
+      );
+    if (shape.goal case final goal?) {
+      _star(
+        canvas,
+        at + goal * extent,
+        3.4,
+        Colors.white.withValues(alpha: opacity),
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(EndingPathSky oldDelegate) =>
+      oldDelegate.progress != progress || oldDelegate.paths != paths;
 }
 
 class EndingGuardians extends StatelessWidget {

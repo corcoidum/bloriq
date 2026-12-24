@@ -3,6 +3,7 @@ import 'dart:ui';
 
 import '../domain/puzzle.dart';
 import '../progression/progression_rules.dart';
+import 'path_trail.dart';
 
 /// 길에서 별 하나. 블록이 한 번이라도 머문 칸이다.
 class PathStar {
@@ -44,8 +45,6 @@ class PathLink {
 }
 
 /// 한 판을 푼 길을 별과 선으로 바꾼 것. 규칙이나 기록에는 관여하지 않는다.
-///
-/// 이동 앞뒤의 블록 자리를 비교하므로 미끄럼·거울 짝·책장 문도 따로 다루지 않는다.
 class PathConstellation {
   const PathConstellation._({
     required this.stars,
@@ -57,6 +56,13 @@ class PathConstellation {
 
   factory PathConstellation.of(
     List<MoveRecord> moves, {
+    required int minimumMoves,
+  }) =>
+      PathConstellation.trail(PathTrail.of(moves), minimumMoves: minimumMoves);
+
+  /// 저장해 둔 길에서도 풀었을 때와 같은 별자리가 나온다.
+  factory PathConstellation.trail(
+    PathTrail trail, {
     required int minimumMoves,
   }) {
     final cells = <Position>[];
@@ -78,13 +84,10 @@ class PathConstellation {
     final links = <PathLink>[];
     final linkAt = <(int, int), int>{};
     int? goal;
-    for (final (step, move) in moves.indexed) {
-      for (final block in move.before.blocks) {
-        final to = move.after.positionOf(block.id);
-        if (to == null || to == block.position) continue;
-        final isHero = block.id == Level.goalBlockId;
-        final known = cells.indexOf(block.position);
-        final a = known < 0 ? visit(block.position, isHero, step) : known;
+    for (final (step, moved) in trail.moves.indexed) {
+      for (final (hero: isHero, :from, :to) in moved) {
+        final known = cells.indexOf(from);
+        final a = known < 0 ? visit(from, isHero, step) : known;
         if (isHero) hero[a] = true;
         final b = visit(to, isHero, step + 1);
         if (isHero) goal = b;
@@ -118,7 +121,7 @@ class PathConstellation {
           ),
       ]),
       links: List.unmodifiable(links),
-      moves: moves.length,
+      moves: trail.moves.length,
       minimumMoves: minimumMoves,
       goalStar: goal,
     );

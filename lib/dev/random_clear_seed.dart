@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../constellation/path_repository.dart';
 import '../domain/puzzle.dart';
 import '../progress/progress_repository.dart';
 import '../progression/progression_repository.dart';
@@ -101,6 +102,19 @@ Future<bool> _seedClearPreview(String key, {math.Random? random}) async {
       }),
     ),
   );
+
+  // 엔딩의 별자리 하늘을 볼 수 있게 판에 담긴 풀이를 걸은 길로 넣는다.
+  final paths = await PathRepository.load();
+  var pathsSaved = Future.value(true);
+  for (final level in levels) {
+    final controller = PuzzleController(
+      level,
+      powers: level.availablePowers.toSet(),
+    );
+    level.solution.forEach(controller.apply);
+    pathsSaved = paths.record(level, controller.moveHistory);
+  }
+  await _requireSaved(pathsSaved);
 
   // 기존 보상 환산 API로 경험치·별가루·권능을 맞춘다. 저장 형식은 그대로 쓴다.
   final progression = await ProgressionRepository.load();

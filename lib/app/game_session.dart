@@ -14,6 +14,8 @@ import '../analytics/local_analytics.dart';
 import '../story/story_catalog.dart';
 import '../story/collection_repository.dart';
 import '../constellation/constellation_state.dart';
+import '../constellation/path_constellation.dart';
+import '../constellation/path_repository.dart';
 import '../progression/progression_repository.dart';
 import '../game/assist.dart';
 import '../world/saga.dart';
@@ -82,12 +84,14 @@ class GameSession {
     required this.progression,
     required this.endless,
     TrialRepository? trialProgress,
+    PathRepository? paths,
     this.saga,
     LastPlayedRepository? lastPlayed,
     Iterable<LoadedWorld> worlds = const [],
     Map<int, WorldBoardSkin> boardSkins = const {},
   }) : levels = List.unmodifiable(levels),
        trialProgress = trialProgress ?? TrialRepository.memory(),
+       paths = paths ?? PathRepository.memory(),
        lastPlayed = lastPlayed ?? LastPlayedRepository.memory(),
        worlds = Map.unmodifiable({
          for (final world in worlds) world.number: world,
@@ -129,6 +133,18 @@ class GameSession {
 
   /// 끝없는 모드 판 묶음. 처음 항해를 열 때 한 번 읽는다.
   Future<EndlessPool> get endlessPool => _endlessPool ??= EndlessPool.load();
+
+  /// 캠페인 판을 푼 길. 엔딩에서 첫 별 둘레에 별자리로 모인다.
+  final PathRepository paths;
+
+  /// 세계 1의 첫 판부터 종장의 마지막 판까지, 판마다 내 길 별자리.
+  /// 길을 남기기 전에 깬 판은 이동 기록이 없어 null이다.
+  List<({int world, PathConstellation? path})> get campaignPaths => [
+    for (final level in levels) (world: 1, path: paths.forLevel(level)),
+    for (final number in worlds.keys.toList()..sort())
+      for (final level in worlds[number]!.levels)
+        (world: number, path: paths.forLevel(level)),
+  ];
 
   final TrialRepository trialProgress;
   Future<TrialCatalog>? _trialCatalog;
@@ -359,6 +375,7 @@ class GameSession {
       progression: progression,
       endless: endless,
       trialProgress: await TrialRepository.load(),
+      paths: await PathRepository.load(),
       saga: saga,
       worlds: worlds,
     );
@@ -512,6 +529,7 @@ class GameSession {
     await daily.flush();
     await endless.flush();
     await trialProgress.flush();
+    await paths.flush();
     await audio.dispose();
     for (final skin in _boardSkins.values) {
       skin.dispose();

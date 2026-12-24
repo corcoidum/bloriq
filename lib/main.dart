@@ -649,6 +649,8 @@ class _GameScreenState extends State<GameScreen>
     if (widget.play.mode != PlayMode.campaign) return;
     widget.session.struggle.cleared(state.level.id);
     _stuckTimer?.cancel();
+    // 기록·보상과 따로 저장한다. 실패해도 클리어에는 영향이 없다.
+    unawaited(widget.session.paths.record(state.level, controller.moveHistory));
     final previousStars = _progress!
         .forLevel(state.level.id, revision: state.level.revision)
         ?.bestStars;

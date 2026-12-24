@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:bloriq/constellation/path_repository.dart';
 import 'package:bloriq/dev/random_clear_seed.dart';
 import 'package:bloriq/domain/puzzle.dart';
 import 'package:bloriq/progress/progress_repository.dart';
@@ -40,6 +41,7 @@ void main() {
       final collection = await CollectionRepository.load(
         await StoryCatalog.load(),
       );
+      final paths = await PathRepository.load();
       final ratings = <int>{};
       for (final level in _levels()) {
         final record = progress.forLevel(level.id, revision: level.revision)!;
@@ -49,6 +51,8 @@ void main() {
           starRating(moves: record.bestMoves, minimumMoves: level.minimumMoves),
         );
         expect(record.completionCount, 1);
+        // 엔딩의 별자리 하늘을 바로 볼 수 있다.
+        expect(paths.forLevel(level)?.moves, level.minimumMoves);
       }
       expect(progress.completedCampaignLevelIds, hasLength(175));
       expect(ratings, {1, 2, 3});

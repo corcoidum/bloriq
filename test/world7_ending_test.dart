@@ -21,6 +21,16 @@ import 'support/world_release.dart';
 
 const _capture = bool.fromEnvironment('CAPTURE_ENDING');
 const _scenes = ['lightroad', 'ascent', 'firstStar', 'guardians', 'farewell'];
+
+/// 직접 푼 판이 있으면 첫 별 다음에 내 길 별자리가 모인다.
+const _scenesWithPaths = [
+  'lightroad',
+  'ascent',
+  'firstStar',
+  'paths',
+  'guardians',
+  'farewell',
+];
 final _next = releaseKey('ending-next');
 final _skip = releaseKey('ending-skip');
 
@@ -187,7 +197,7 @@ void main() {
       expect(progression.endingSeen, isFalse);
       await tapVisible(tester, resultNext);
       await waitForReleaseWidget(tester, _skip);
-      for (final scene in _scenes) {
+      for (final scene in _scenesWithPaths) {
         final frame = releaseKey('ending-$scene');
         expect(frame, findsOneWidget);
         expect(_skip.hitTestable(), findsOneWidget);
@@ -206,6 +216,9 @@ void main() {
         ),
       );
       await tapVisible(tester, releaseKey('credits-continue'));
+      // 이 실행에서 직접 푼 일곱 판만 별자리로 남는다.
+      expect(find.text('별자리 7 / 175'), findsOneWidget);
+      expect(releaseKey('ending-path-hint'), findsOneWidget);
       // 엔딩은 칭호·잔영 보상을 내세우지 않는다.
       expect(find.text('첫 별의 잔상'), findsNothing);
       expect(find.text('첫 별빛'), findsNothing);
