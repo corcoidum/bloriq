@@ -194,7 +194,11 @@ void main() {
       expect(find.text('Skip celebration'), findsOneWidget);
       ticking.value = false;
       await tester.pump();
-      await tester.pump(const Duration(milliseconds: 1800));
+      await tester.pump(
+        GameEffects.celebrationDuration +
+            GameEffects.pathSkyLead +
+            const Duration(milliseconds: 250),
+      );
       await tester.pump();
       expect(find.text('Skip celebration'), findsNothing);
       expect(find.text('Next level'), findsOneWidget);

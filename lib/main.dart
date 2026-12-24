@@ -21,6 +21,8 @@ import 'game/hint_search.dart';
 import 'game/stage_challenge_card.dart';
 import 'game/victory_panel.dart';
 import 'l10n/app_localizations.dart';
+import 'constellation/path_constellation.dart';
+import 'constellation/path_sky.dart';
 import 'postcard/echo_postcard.dart';
 import 'progress/progress_repository.dart';
 import 'progress/stage_challenges.dart';
@@ -169,6 +171,7 @@ class _GameScreenState extends State<GameScreen>
     with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   late final List<Level> _loaded;
   bool _retryingSave = false;
+  bool _campaignRewardSaveFailed = false;
   bool _allowPop = false;
   bool _leaving = false;
   EchoTutorial? _tutorial;
@@ -254,9 +257,6 @@ class _GameScreenState extends State<GameScreen>
   /// 확장 세계: 권능 막대에서 고른 권능. 다음 밀기가 이 권능으로 움직인다.
   PuzzlePower? _armedPower;
 
-  /// 확장 세계 별자리를 저장 전에 떠 둔다.
-  WorldAtlas? _worldBefore;
-
   /// 세계 2부터는 [LoadedWorld] 데이터와 권능 막대를 쓴다.
   bool get _expansion => widget.play.world >= 2;
   TrialStage? get _trial => widget.play.trialStage;
@@ -293,6 +293,16 @@ class _GameScreenState extends State<GameScreen>
     duration: GameEffects.celebrationDuration,
     value: 1,
   )..addListener(_updateVictory);
+
+  /// 이번 판을 푼 길. 시련에는 공유 카드가 없어 만들지 않는다.
+  PathConstellation? _path;
+
+  /// 결과 팝업을 늦추는 비율. 그동안 보드에서 지나온 길이 별로 켜진다.
+  double _victoryLead = 0;
+
+  double get _panelProgress => _victoryLead == 0
+      ? _victory.value
+      : ((_victory.value - _victoryLead) / (1 - _victoryLead)).clamp(0.0, 1.0);
 
   bool get _celebrating =>
       _controller?.state.isComplete == true && _victory.value < 1;
@@ -451,7 +461,11 @@ class _GameScreenState extends State<GameScreen>
   }
 
   void _updateVictory() {
-    _game?.setCelebrationProgress(_victory.value, isNewBest: _isNewBest);
+    // 리크가 별문에 드는 연출은 기다림 없이 바로 시작한다.
+    _game?.setCelebrationProgress(
+      math.min(1, _victory.value / (1 - _victoryLead)),
+      isNewBest: _isNewBest,
+    );
     if (_victory.value >= 1 && mounted) {
       _victoryFallback?.cancel();
       setState(() {});
@@ -486,9 +500,6 @@ class _GameScreenState extends State<GameScreen>
     _atlasBefore = widget.play.mode == PlayMode.campaign
         ? ConstellationAtlas.derive(widget.session.levels, _progress!)
         : null;
-    _worldBefore = _expansion
-        ? widget.session.worldAtlas(widget.play.world)
-        : null;
     _armedPower = null;
     final chapter = _atlasBefore?.forLevel(state.level.id);
     final lightsStar = chapter != null && !chapter.isLit(state.level.id);
@@ -496,9 +507,20 @@ class _GameScreenState extends State<GameScreen>
         lightsStar && chapter.litCount == chapter.levels.length - 1;
     // 저장과 별 평가는 애니메이션 타이머/Canvas 성공 여부에 의존하지 않는다.
     unawaited(_recordCompletion(controller));
-    _victory.duration = completesChapter
+    final path = _trial == null
+        ? PathConstellation.of(
+            controller.moveHistory,
+            minimumMoves: state.level.minimumMoves,
+          )
+        : null;
+    _path = path;
+    final celebration = completesChapter
         ? GameEffects.constellationCompleteDuration
         : GameEffects.celebrationDuration;
+    final lead = path == null ? Duration.zero : GameEffects.pathSkyLead;
+    final total = celebration + lead;
+    _victory.duration = total;
+    _victoryLead = lead.inMicroseconds / total.inMicroseconds;
     _victoryFallback?.cancel();
     if (_reduceMotion) {
       _victory.value = 1;
@@ -627,6 +649,8 @@ class _GameScreenState extends State<GameScreen>
     if (widget.play.mode != PlayMode.campaign) return;
     widget.session.struggle.cleared(state.level.id);
     _stuckTimer?.cancel();
+    // 기록·보상과 따로 저장한다. 실패해도 클리어에는 영향이 없다.
+    unawaited(widget.session.paths.record(state.level, controller.moveHistory));
     final previousStars = _progress!
         .forLevel(state.level.id, revision: state.level.revision)
         ?.bestStars;
@@ -636,7 +660,6 @@ class _GameScreenState extends State<GameScreen>
     final usedStarlight = _starlightUsed || guided || starCap < 3;
     final usedPower = controller.usedPower;
     final usedGiftedHint = _usedGiftedHint;
-    final worldBefore = _worldBefore;
     final worldWasComplete = Worlds.isComplete(
       widget.play.world,
       widget.session.progression.completedChapters,
@@ -656,15 +679,16 @@ class _GameScreenState extends State<GameScreen>
         usedHelp: usedStarlight || usedGiftedHint || _keyHintSeen,
       ),
     );
-    if (!mounted ||
-        !identical(_controller, controller) ||
-        !identical(controller.state, state)) {
-      return;
+    final sameAttempt =
+        mounted &&
+        identical(_controller, controller) &&
+        identical(controller.state, state);
+    if (sameAttempt) {
+      setState(() {
+        _completion = result;
+        _updateConstellation(state.level.id, saved: result.saved);
+      });
     }
-    setState(() {
-      _completion = result;
-      _updateConstellation(state.level.id, saved: result.saved);
-    });
     Future<void> award() => _recordCampaignReward(
       controller,
       state,
@@ -673,12 +697,11 @@ class _GameScreenState extends State<GameScreen>
       usedStarlight: usedStarlight,
       usedPower: usedPower,
       usedGiftedHint: usedGiftedHint,
-      worldBefore: worldBefore,
       worldWasComplete: worldWasComplete,
     );
     if (result.saved) {
       await award();
-    } else {
+    } else if (sameAttempt) {
       // 스테이지 기록을 다시 저장하면 클리어 보상과 세계 공개도 이어서 처리한다.
       _pendingCampaignReward = award;
     }
@@ -705,32 +728,39 @@ class _GameScreenState extends State<GameScreen>
     required bool usedStarlight,
     required bool usedPower,
     required bool usedGiftedHint,
-    required WorldAtlas? worldBefore,
     required bool worldWasComplete,
   }) async {
-    final event = _constellation;
-    final chapter = _atlasAfter?.forLevel(state.level.id);
-    final worldAfter = worldBefore == null
+    final session = widget.session;
+    final world = state.level.world;
+    final garden = world == 1
+        ? ConstellationAtlas.derive(
+            session.levels,
+            _progress!,
+          ).forLevel(state.level.id)
+        : null;
+    final expansion = session.world(world);
+    final chapter = expansion == null
         ? null
-        : widget.session.worldAtlas(worldBefore.world);
-    final worldEvent = worldBefore == null || worldAfter == null
-        ? null
-        : WorldAtlas.diff(worldBefore, worldAfter, state.level.id);
+        : WorldAtlas.derive(
+            expansion,
+            _progress!,
+            saved: true,
+          ).forLevel(state.level.id);
     final reward = await widget.session.progression.recordClear(
       levelKey: '${state.level.id}:${state.level.revision}',
       stars: stars,
       previousBestStars: previousStars,
       usedHint: usedGiftedHint,
       usedStarlightPath: usedStarlight,
-      constellationCompletedChapter: worldEvent != null
-          ? worldEvent.completed
-          : event?.chapterCompleted == true
-          ? chapter?.definition.chapter
+      constellationCompletedChapter: chapter?.complete == true
+          ? chapter?.chapter.globalChapter
+          : garden?.complete == true
+          ? garden?.chapter
           : null,
-      constellationGoldenChapter: worldEvent != null
-          ? worldEvent.golden
-          : event?.becameGolden == true
-          ? chapter?.definition.chapter
+      constellationGoldenChapter: chapter?.golden == true
+          ? chapter?.chapter.globalChapter
+          : garden?.golden == true
+          ? garden?.chapter
           : null,
       bareHandedClear: state.level.world >= 2
           ? isBareHandedClear(
@@ -749,6 +779,7 @@ class _GameScreenState extends State<GameScreen>
     }
     setState(() {
       _reward = reward;
+      _campaignRewardSaveFailed = !reward.saved;
       _worldCleared =
           !worldWasComplete &&
           Worlds.isComplete(
@@ -760,6 +791,7 @@ class _GameScreenState extends State<GameScreen>
 
   void _resetAssist() {
     _reward = null;
+    _campaignRewardSaveFailed = false;
     _trialResult = null;
     _pendingCampaignReward = null;
     _armedPower = null;
@@ -986,6 +1018,18 @@ class _GameScreenState extends State<GameScreen>
     final controller = _controller;
     final state = controller?.state;
     final result = _completion;
+    if (_campaignRewardSaveFailed) {
+      final saved = await widget.session.progression.retrySave();
+      if (!mounted) return;
+      setState(() {
+        _retryingSave = false;
+        if (identical(controller, _controller) &&
+            identical(state, controller?.state)) {
+          _campaignRewardSaveFailed = !saved;
+        }
+      });
+      return;
+    }
     final saved = await _progress!.retrySave();
     if (!mounted) return;
     final sameAttempt =
@@ -1037,7 +1081,7 @@ class _GameScreenState extends State<GameScreen>
     return VictoryConstellation(
       chapter: chapter,
       levelId: levelId,
-      progress: _victory.value,
+      progress: _panelProgress,
       reduceMotion: _reduceMotion,
       guardianAsset: guardianAssetFor(widget.session, chapter),
       event: _constellationPending ? null : event,
@@ -1064,6 +1108,7 @@ class _GameScreenState extends State<GameScreen>
     widget.session.analytics.record('postcard_open', _eventContext);
     final state = controller.state;
     final best = _bestMoves ?? state.moves;
+    final path = _path;
     final mirrorSteps = <MirrorPostcardStep>[];
     for (final move in controller.moveHistory) {
       final shift = MirrorPair.recordedShift(move, includeTeleportReturn: true);
@@ -1083,17 +1128,26 @@ class _GameScreenState extends State<GameScreen>
           levelId: state.level.id,
           moves: state.moves,
           bestMoves: best,
-          stars: starRating(
-            moves: state.moves,
-            minimumMoves: state.level.minimumMoves,
-          ),
+          stars: _clearStars(state),
           levelText: widget.play.mode == PlayMode.daily
               ? '${t.dailyEcho} ${widget.play.dailyDate}'
-              : _stageLabel(t, state.level),
+              : [
+                  // 카드만 받은 사람도 어디쯤인지 알 수 있게 세계 이름을 붙인다.
+                  if (widget.play.mode == PlayMode.campaign)
+                    ?widget.session.saga
+                        ?.world(widget.play.world)
+                        .title
+                        .inLocale(t.localeName),
+                  _stageLabel(t, state.level),
+                ].join(' · '),
           movesText: t.moves(state.moves),
           bestText: t.bestMoves(best),
           mirrorSteps: mirrorSteps,
+          path: path,
+          pathName: path?.name.resolve(t.localeName),
+          caption: PathConstellationText.story.resolve(t.localeName),
         ),
+        animate: !_reduceMotion,
         onShareTap: () => widget.session.analytics.record(
           'postcard_share_tap',
           _eventContext,
@@ -1485,25 +1539,29 @@ class _GameScreenState extends State<GameScreen>
     }
   }
 
+  /// 이번 클리어의 별. 도움을 받았으면 상한이 있고, 결과와 공유 카드가 같이 쓴다.
+  int _clearStars(PuzzleState state) => math.min(
+    starRating(moves: state.moves, minimumMoves: state.level.minimumMoves),
+    _clearCap ?? _starCap,
+  );
+
   Widget _buildVictory(AppLocalizations t, PuzzleController controller) {
     if (_trial case final stage?) {
       return _buildTrialVictory(t, controller, stage);
     }
     final state = controller.state;
     final colors = GameTheme.colorsOf(context);
-    final stars = math.min(
-      starRating(moves: state.moves, minimumMoves: state.level.minimumMoves),
-      _clearCap ?? _starCap,
-    );
+    final stars = _clearStars(state);
     return AnimatedBuilder(
       key: const ValueKey('complete'),
       animation: _victory,
       builder: (context, _) => VictoryPanel(
-        progress: _victory.value,
+        progress: _panelProgress,
         stars: stars,
         isNewBest: _isNewBest,
         reduceMotion: _reduceMotion,
         onSkip: _skipCelebration,
+        sky: _pathCard(t, controller),
         constellation: _constellationView(controller),
         reward: _rewardView(t),
         result: DefaultTextStyle.merge(
@@ -1539,7 +1597,7 @@ class _GameScreenState extends State<GameScreen>
                     ),
                   ),
                 ),
-              if (_completion?.saved == false) ...[
+              if (_completion?.saved == false || _campaignRewardSaveFailed) ...[
                 Text(t.saveError),
                 if (widget.play.mode == PlayMode.campaign)
                   TextButton(
@@ -1624,6 +1682,24 @@ class _GameScreenState extends State<GameScreen>
     );
   }
 
+  /// 결과 팝업 맨 위의 내 길 별자리. 낮은 화면이나 별꽃 카드가 함께 뜨는
+  /// 확장 세계에서는 하늘을 줄인다. 낮은 화면에 큰 글자를 쓰면 버튼이 더 작아지지
+  /// 않게 빼고, 공유 버튼으로만 연다.
+  Widget? _pathCard(AppLocalizations t, PuzzleController controller) {
+    final path = _path;
+    if (path == null || path.isEmpty) return null;
+    final low = MediaQuery.sizeOf(context).height < 700;
+    if (low && MediaQuery.textScalerOf(context).scale(10) > 13) return null;
+    return PathSkyCard(
+      key: const ValueKey('result-path'),
+      path: path,
+      height: low || _expansion ? 84 : 136,
+      onTap: _replaying || _celebrating
+          ? null
+          : () => _showPostcard(t, controller),
+    );
+  }
+
   /// 이번 이동 수·최고 기록·최소 이동 수를 큰 숫자 세 칸으로 보여 준다.
   Widget _resultStats(
     AppLocalizations t,
@@ -1688,7 +1764,11 @@ class _GameScreenState extends State<GameScreen>
   /// (아직 준비 중이거나 데이터가 없으면 null).
   ({SagaWorld world, SagaWorld? next})? get _worldFinished {
     final saga = widget.session.saga;
-    if (saga == null || widget.play.mode != PlayMode.campaign) return null;
+    if (saga == null ||
+        widget.play.mode != PlayMode.campaign ||
+        _campaignRewardSaveFailed) {
+      return null;
+    }
     final number = widget.play.world;
     final complete = Worlds.isComplete(
       number,
@@ -1773,10 +1853,11 @@ class _GameScreenState extends State<GameScreen>
     final worldFinished = finished != null;
     final nextWorld = finished?.next;
     final ending = finished?.world.number == Worlds.finalWorld;
-    final awaitingFinalSave =
-        widget.play.world == Worlds.finalWorld &&
+    final awaitingCampaignSave =
+        widget.play.mode == PlayMode.campaign &&
         (_completion == null ||
             _retryingSave ||
+            _campaignRewardSaveFailed ||
             (_completion?.saved == true && _reward == null));
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -1788,7 +1869,7 @@ class _GameScreenState extends State<GameScreen>
             minimumSize: const Size(0, 54),
             textStyle: GameTypography.label.copyWith(fontSize: 18),
           ),
-          onPressed: awaitingFinalSave
+          onPressed: awaitingCampaignSave
               ? null
               : () => widget.play.mode != PlayMode.campaign
                     ? Navigator.pop(context)
@@ -1845,33 +1926,15 @@ class _GameScreenState extends State<GameScreen>
               ),
             ),
             const SizedBox(width: 6),
-            // 포스트카드·정령 도감·발견 카드는 더 보기 메뉴로 접어 둔다.
-            PopupMenuButton<VoidCallback>(
-              key: const ValueKey('result-more'),
-              tooltip: t.moreActions,
-              enabled: !_replaying,
-              onSelected: (action) => action(),
-              itemBuilder: (_) => [
-                PopupMenuItem(
-                  key: const ValueKey('result-postcard'),
-                  value: () => _showPostcard(t, controller),
-                  child: ListTile(
-                    leading: const Icon(Icons.image_outlined),
-                    title: Text(t.postcard),
-                  ),
-                ),
-              ],
-              child: Container(
-                width: 46,
-                height: 46,
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(23),
-                  border: Border.all(
-                    color: GameTheme.colorsOf(context).outline,
-                  ),
-                ),
-                child: const Icon(Icons.more_horiz_rounded),
-              ),
+            // 메뉴에 접지 않고 바로 누르게 둔다.
+            IconButton.outlined(
+              key: const ValueKey('result-postcard'),
+              tooltip: t.postcard,
+              constraints: const BoxConstraints.tightFor(width: 46, height: 46),
+              onPressed: _replaying || _celebrating
+                  ? null
+                  : () => _showPostcard(t, controller),
+              icon: const Icon(Icons.ios_share_rounded, size: 21),
             ),
           ],
         ),
@@ -1987,7 +2050,7 @@ class _GameScreenState extends State<GameScreen>
                         widget.play.mode == PlayMode.campaign &&
                         _tutorial == null;
                     final labelStyle = TextStyle(
-                      color: colors.echoInk,
+                      color: colors.rewardInk,
                       fontSize: 15,
                       decoration: canPickLevel
                           ? TextDecoration.underline
@@ -2040,7 +2103,7 @@ class _GameScreenState extends State<GameScreen>
                               trialLimit,
                             )
                           : t.moves(controller.state.moves),
-                      color: colors.echoInk,
+                      color: colors.primaryInk,
                     );
                     final starlight =
                         _tutorial == null &&
@@ -2326,19 +2389,9 @@ class _GameScreenState extends State<GameScreen>
                                           _reduceMotion || _tutorial != null
                                           ? Duration.zero
                                           : GameEffects.panelDuration,
-                                      layoutBuilder: (current, previous) =>
-                                          Stack(
-                                            alignment: Alignment.topCenter,
-                                            children: [
-                                              for (final child in previous)
-                                                IgnorePointer(
-                                                  child: ExcludeSemantics(
-                                                    child: child,
-                                                  ),
-                                                ),
-                                              ?current,
-                                            ],
-                                          ),
+                                      // 문이 열리는 순간에도 두 안내 문구가 겹치지 않는다.
+                                      layoutBuilder: (current, _) =>
+                                          current ?? const SizedBox.shrink(),
                                       child: Column(
                                         key: ValueKey(hint),
                                         mainAxisSize: MainAxisSize.min,
@@ -2525,14 +2578,17 @@ class _GameScreenState extends State<GameScreen>
       builder: (context, child) {
         final dim = _reduceMotion
             ? 1.0
-            : ((_victory.value - .2) / .2).clamp(0.0, 1.0);
+            : ((_panelProgress - .2) / .2).clamp(0.0, 1.0);
         return Stack(
           fit: StackFit.expand,
           children: [
             // 팝업이 떠 있는 동안 보드를 누르지 못하게 막는다.
+            // 연출 중에는 아무 데나 누르면 바로 결과로 넘어간다.
             GestureDetector(
               behavior: HitTestBehavior.opaque,
-              onTap: () {},
+              onTap: () {
+                if (_celebrating) _skipCelebration();
+              },
               onPanStart: (_) {},
               child: ClipRect(
                 child: BackdropFilter(
@@ -2734,7 +2790,7 @@ class _GameScreenState extends State<GameScreen>
   /// 결과 팝업의 소식: 정령 합류와 맨손 별만 알린다. 경험치와 별가루는 보여 주지 않는다.
   Widget? _rewardView(AppLocalizations t) {
     final reward = _reward;
-    if (reward == null) return null;
+    if (reward == null || _campaignRewardSaveFailed) return null;
     final power = reward.newPower;
     if (power == null && !reward.newBareHanded) return null;
     final colors = GameTheme.colorsOf(context);
@@ -2950,6 +3006,27 @@ class _GameScreenState extends State<GameScreen>
     );
   }
 
+  /// 별문에 닿으면 보드가 밤하늘이 되고 지나온 칸이 제자리에서 별로 켜진다.
+  Widget _boardSky(PathConstellation path, double cell) => IgnorePointer(
+    child: AnimatedBuilder(
+      animation: _victory,
+      builder: (context, _) {
+        final total = _victory.duration!.inMilliseconds;
+        final start = GameEffects.pathSkyStart.inMilliseconds;
+        final span = GameEffects.pathSkyLead.inMilliseconds;
+        return CustomPaint(
+          key: const ValueKey('board-path-sky'),
+          painter: BoardPathPainter(
+            path: path,
+            cell: cell,
+            colors: GameTheme.colorsOf(context),
+            progress: ((_victory.value * total - start) / span).clamp(0.0, 1.0),
+          ),
+        );
+      },
+    ),
+  );
+
   Widget _scrollable(bool scroll, Widget child) =>
       scroll ? SingleChildScrollView(child: child) : child;
 
@@ -3025,7 +3102,17 @@ class _GameScreenState extends State<GameScreen>
                     child: Listener(
                       onPointerDown: (_) => _audio?.onUserInteraction(),
                       onPointerCancel: (_) => _cancelDrag(),
-                      child: GameWidget(game: _game!),
+                      child: Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          GameWidget(game: _game!),
+                          if (_path case final path?
+                              when controller.state.isComplete &&
+                                  !_replaying &&
+                                  !_reduceMotion)
+                            _boardSky(path, geometry.cellSize),
+                        ],
+                      ),
                     ),
                   ),
                 ),

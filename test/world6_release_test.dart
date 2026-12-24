@@ -203,8 +203,7 @@ void main() {
     await tapVisible(tester, releaseKey('world-continue'));
     expect(releaseGame(tester).controller.state.level.id, 511);
     await solveVisibleBoard(tester);
-    await waitForReleaseWidget(tester, releaseKey('result-more'));
-    await tapVisible(tester, releaseKey('result-more'));
+    await waitForReleaseWidget(tester, releaseKey('result-postcard'));
     await tapVisible(tester, releaseKey('result-postcard'));
     final dialog = find.byType(EchoPostcardDialog);
     await waitForReleaseWidget(tester, dialog);

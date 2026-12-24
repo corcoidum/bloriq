@@ -107,7 +107,7 @@ macOS에서 `python` 명령을 찾지 못하면 설치된 Python 3의 `python3` 
 
 ## 전체 캠페인 클리어 테스트 APK
 
-`lib/dev/random_clear_main.dart`는 게임 현황 확인용 진입점이다. 처음 실행할 때 7개 세계의 캠페인 175판을 모두 클리어하고, 별점 1~3개와 별점에 맞는 이동 수를 고정 시드로 무작위 배정한다. 35개 장의 별자리와 모든 세계가 열리며 경험치·별가루·권능·세계 1의 정령 수집은 기존 보상 API로 맞춘다. 추가 도전과 일일·주간 모드의 클리어 기록은 주입하지 않는다.
+`lib/dev/random_clear_main.dart`는 게임 현황 확인용 진입점이다. 처음 실행할 때 7개 세계의 캠페인 175판을 모두 클리어하고, 별점 1~3개와 별점에 맞는 이동 수를 고정 시드로 무작위 배정한다. 35개 장의 별자리와 모든 세계가 열리며 경험치·별가루·권능·세계 1의 정령 수집은 기존 보상 API로 맞춘다. 추가 도전과 일일·주간 모드의 클리어 기록은 주입하지 않는다. 엔딩의 별자리 하늘을 볼 수 있게 판마다 풀이를 걸은 길로 넣는다.
 
 Android에서는 **BLORIQ Test**(`com.corcoidum.bloriq.preview`)라는 별도 앱으로 설치된다. 최초 기록 주입 뒤에는 플레이한 결과를 보존하고, 다른 저장 기록이 있으면 덮어쓰지 않는다. 테스트 앱을 새로 설치해 같은 시드를 쓰면 같은 분포를 볼 수 있다.
 
@@ -121,3 +121,37 @@ flutter build apk --release \
 ```
 
 결과: `build/app/outputs/flutter-apk/app-release.apk`. 이 테스트 앱은 debug 키로 서명한다. 일반 `flutter build apk --release`는 기존 앱 ID와 기본 진입점을 사용하며 가짜 기록을 만들지 않는다.
+
+## 처음부터 플레이하는 테스트 APK
+
+같은 **BLORIQ Test** 앱 ID로 기록을 주입하지 않는 빌드를 만들 수 있다. 새 설치에서는 튜토리얼부터 시작하며, 같은 서명의 테스트 앱을 업데이트하면 그 앱의 진행 기록을 이어서 사용한다.
+
+```bash
+flutter build apk --release \
+  --target lib/dev/random_clear_main.dart \
+  --dart-define=PREVIEW_SEED_PROGRESS=false \
+  --dart-define=BUILD_TAG=review-tester-20261118 \
+  --build-number=12
+```
+
+## 모든 판을 별 1개로 클리어한 테스트 APK
+
+**BLORIQ 1-Star Test**(`com.corcoidum.bloriq.preview.onestar`)는 최초 실행 시 캠페인 175판에 별을 1개씩 기록한다. 여정에서 `175 / 175 스테이지`, `별 175 / 525`, `별자리 복원 35 / 35`를 확인할 수 있다. 이후 플레이에서 갱신한 별과 기록은 앱을 다시 열어도 유지된다.
+
+```bash
+flutter build apk --release \
+  --target lib/dev/one_star_main.dart \
+  --dart-define=BUILD_TAG=one-star-preview-20261119 \
+  --build-number=13
+```
+
+## 달빛의 각인 디자인 테스트 APK
+
+빌드 14는 빌드 13과 같은 **BLORIQ 1-Star Test** 앱의 업데이트다. 새로 설치하면 캠페인 175판이 별 1개씩 열린다. 기존 테스터 앱을 업데이트하면 기기에 저장한 진행 기록으로 시작한다. 모션 확인은 **플레이 모드 → echo 샘플 판 → 샘플 6**에서 할 수 있다.
+
+```bash
+flutter build apk --release \
+  --target lib/dev/one_star_main.dart \
+  --dart-define=BUILD_TAG=moonlight-imprint-20261120 \
+  --build-number=14
+```

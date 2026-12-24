@@ -76,13 +76,13 @@ class GameColors {
   );
 
   static const dark = GameColors(
-    background: Color(0xFF101C38),
-    surface: Color(0xFF1B2947),
+    background: Color(0xFF0D172C),
+    surface: Color(0xFF1B2639),
     boardSurface: Color(0xFF141F3B),
     tileTop: Color(0xFF223254),
     tileBottom: Color(0xFF1D2B4B),
     primary: Color(0xFFA9B6EF),
-    echo: Color(0xFFC2AAFF),
+    echo: Color(0xFF79D6E4),
     goal: Color(0xFF99E0BF),
     reward: Color(0xFFF3D18B),
     text: Color(0xFFFFF1D3),
@@ -91,10 +91,10 @@ class GameColors {
     cyan: Color(0xFF91D7E2),
     error: Color(0xFFFFADB8),
     primaryInk: Color(0xFFA9B6EF),
-    echoInk: Color(0xFFC2AAFF),
+    echoInk: Color(0xFF9EE8F0),
     goalInk: Color(0xFF99E0BF),
     rewardInk: Color(0xFFF3D18B),
-    outline: Color(0xFF6B79BB),
+    outline: Color(0xFF727E99),
     highlight: Color(0xFFFFF1D3),
     blockSymbol: Color(0xFF101C38),
   );
@@ -159,6 +159,13 @@ abstract final class GameEffects {
 
   /// 별자리 완성은 수호 정령 발견과 같은 길이를 쓴다. 새 별은 기본 축하 안에 켜진다.
   static const constellationCompleteDuration = Duration(milliseconds: 2200);
+
+  /// 결과 팝업보다 먼저 보드가 밤하늘로 바뀌며 지나온 길이 켜지는 시간.
+  static const pathSkyLead = Duration(milliseconds: 750);
+  static const pathSkyStart = Duration(milliseconds: 380);
+
+  /// 공유 카드에서 별자리를 다시 그리는 시간.
+  static const pathDrawDuration = Duration(milliseconds: 2400);
   static const panelDuration = Duration(milliseconds: 200);
   static const particleCount = 16;
 }

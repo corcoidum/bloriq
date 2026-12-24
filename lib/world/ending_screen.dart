@@ -63,6 +63,9 @@ enum _EndingScene {
   lightroad(9),
   ascent(10),
   firstStar(5),
+
+  /// 내 길 별자리가 하나도 없으면 건너뛴다.
+  paths(10),
   guardians(9),
   farewell(7);
 
@@ -92,6 +95,24 @@ class _EndingScreenState extends State<EndingScreen>
     with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   late final AnimationController _clock;
   var _scene = _EndingScene.lightroad;
+
+  /// 판 순서대로 모은 내 길 별자리.
+  late final List<EndingPath> _paths = [
+    for (final (:world, :path) in widget.session.campaignPaths)
+      EndingPath(
+        path: path,
+        color:
+            widget.session.saga?.world(world).theme?.palette?.accent ??
+            endingStarlight,
+      ),
+  ];
+  late final int _pathCount = _paths
+      .where((path) => path.isConstellation)
+      .length;
+  late final List<_EndingScene> _scenes = [
+    for (final scene in _EndingScene.values)
+      if (scene != _EndingScene.paths || _pathCount > 0) scene,
+  ];
   var _phase = _EndingPhase.playback;
   bool _saving = false;
   bool _saveFailed = false;
@@ -128,7 +149,7 @@ class _EndingScreenState extends State<EndingScreen>
       _finish(_EndingPhase.credits);
       return;
     }
-    setState(() => _scene = _EndingScene.values[_scene.index + 1]);
+    setState(() => _scene = _scenes[_scenes.indexOf(_scene) + 1]);
     _clock.duration = Duration(seconds: _scene.seconds);
     _clock.forward(from: 0);
   }
@@ -240,7 +261,7 @@ class _EndingScreenState extends State<EndingScreen>
                   Row(
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
-                      for (final scene in _EndingScene.values)
+                      for (final scene in _scenes)
                         Container(
                           margin: const EdgeInsets.symmetric(horizontal: 3),
                           width: scene == _scene ? 20 : 6,
@@ -335,6 +356,12 @@ class _EndingScreenState extends State<EndingScreen>
           ),
         ),
       ),
+      _EndingScene.paths => (
+        t.endingPaths,
+        CustomPaint(
+          painter: EndingPathSky(paths: _paths, progress: progress),
+        ),
+      ),
       _EndingScene.guardians => (
         t.endingGuardians,
         EndingGuardians(session: widget.session, progress: progress),
@@ -388,6 +415,20 @@ class _EndingScreenState extends State<EndingScreen>
                 textAlign: TextAlign.center,
                 style: GameTypography.reward.copyWith(color: colors.rewardInk),
               ),
+              const SizedBox(height: 16),
+              Text(
+                t.endingPathCount(_pathCount, _paths.length),
+                key: const ValueKey('ending-path-count'),
+                textAlign: TextAlign.center,
+                style: GameTypography.label.copyWith(color: colors.text),
+              ),
+              if (_pathCount < _paths.length)
+                Text(
+                  t.endingPathHint,
+                  key: const ValueKey('ending-path-hint'),
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: colors.text.withValues(alpha: .72)),
+                ),
               const SizedBox(height: 16),
               if (_saveFailed) ...[
                 Text(t.saveError, textAlign: TextAlign.center),
